@@ -1,0 +1,45 @@
+
+PROCEDURE global() IS
+
+    var:Integer;
+
+    PROCEDURE pro1() IS
+        PROCEDURE pro11() IS
+        BEGIN
+            PUT_LINE("Ejecutando pro11...");
+            PUT_LINE(var);
+        END pro11;
+
+    BEGIN
+
+        PUT_LINE("Ejecutando pro1()...");
+        PUT_LINE(var);
+        pro11();
+
+    END pro1;
+
+    PROCEDURE pro2() IS
+        PROCEDURE pro21() IS
+        BEGIN
+            PUT_LINE("Ejecutando pro21...");
+            PUT_LINE(var);
+        END pro21;
+    BEGIN
+
+        pro1();
+        PUT_LINE("Ejecutando pro2()...");
+        PUT_LINE(var);
+        pro21();
+
+
+    END pro2;
+
+BEGIN
+
+    var := 5;
+    PUT_LINE(var);
+    pro2();
+
+
+END global;
+

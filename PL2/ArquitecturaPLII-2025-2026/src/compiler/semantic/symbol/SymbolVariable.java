@@ -1,0 +1,38 @@
+package compiler.semantic.symbol;
+
+import es.uned.lsi.compiler.semantic.ScopeIF;
+import es.uned.lsi.compiler.semantic.symbol.SymbolBase;
+import es.uned.lsi.compiler.semantic.type.TypeIF;
+
+/**
+ * Class for SymbolVariable.
+ */
+
+// TODO: Student work
+//       Include properties to characterize variables
+
+public class SymbolVariable
+    extends SymbolBase
+{  
+    private Integer address = 0;
+    /**
+     * Constructor for SymbolVariable.
+     * @param scope The declaration scope.
+     * @param name The symbol name.
+     * @param type The symbol type.
+     */
+    public SymbolVariable (ScopeIF scope, 
+                           String name,
+                           TypeIF type)
+    {
+        super (scope, name, type);
+    }
+    public Integer getAddress() {
+        return address;
+    }
+    public void setAddress(Integer address) {
+        this.address = address;
+    } 
+    
+
+}

@@ -1,0 +1,1812 @@
+package compiler.syntax;
+
+import java_cup.runtime.Symbol;
+import java.util.*;
+
+import es.uned.lsi.compiler.lexical.*;
+import es.uned.lsi.compiler.code.*;
+import es.uned.lsi.compiler.intermediate.*;
+import es.uned.lsi.compiler.semantic.*;
+import es.uned.lsi.compiler.semantic.symbol.*;
+import es.uned.lsi.compiler.semantic.type.*;
+import es.uned.lsi.compiler.syntax.*;
+
+import compiler.CompilerContext;
+import compiler.lexical.*;
+import compiler.syntax.nonTerminal.*;
+import compiler.semantic.symbol.*;
+import compiler.semantic.type.*;
+import compiler.intermediate.*;
+import compiler.code.*;
+
+
+action code {:
+	private final int MAYOR_OP = 0, DISTINTO_OP = 1, MINUS_OP = 2, MULT_OP = 3;
+	
+	SyntaxErrorManager   syntaxErrorManager   = CompilerContext.getSyntaxErrorManager();
+	SemanticErrorManager semanticErrorManager = CompilerContext.getSemanticErrorManager ();
+	ScopeManagerIF       scopeManager         = CompilerContext.getScopeManager ();
+	FinalCodeFactoryIF   finalCodeFactory     = CompilerContext.getFinalCodeFactory ();
+
+	List<QuadrupleIF> cadenas = new ArrayList<QuadrupleIF>();
+	LabelFactory lf = new LabelFactory();
+	LabelIF trueLabel = lf.create();
+	QuadrupleIF cadenaTrue = new Quadruple(IntermediateCode.CADENA_NEMO, new Label("true"), trueLabel);
+	LabelIF falseLabel = lf.create();
+	QuadrupleIF cadenaFalse = new Quadruple(IntermediateCode.CADENA_NEMO, new Label("false"), falseLabel);
+
+	private final int CAMPOS_FIJOS_RA = 5;
+
+	public int getTableSize(SymbolTableIF symbolTable) {
+
+		int size = 0;
+		for(SymbolIF symbol : symbolTable.getSymbols()) {
+
+			if(symbol instanceof SymbolVariable) {
+				semanticErrorManager.semanticDebug("Calculando tama\u00F1o para variable '" + symbol.getName() + "' de tipo '" + symbol.getType().getName() + "' con tama\u00F1o " + symbol.getType().getSize());
+				size += symbol.getType().getSize();
+				semanticErrorManager.semanticDebug("[S\u00CDMBOLO]: " + symbol.getName() + ", [SIZE]: " + symbol.getType().getSize() + ", [TIPO]:" + symbol.getType().getName() );
+			}			
+		}
+
+		System.out.println("[SYMBOL TABLE]: variables - " + size);
+
+		return size;
+	}
+	public int getParamsSize(SymbolTableIF symbolTable) {
+
+		int size = 0;
+		for(SymbolIF symbol : symbolTable.getSymbols()) {
+
+			if(symbol instanceof SymbolParameter) {
+				SymbolParameter symbolParameter = (SymbolParameter) symbol;
+				semanticErrorManager.semanticDebug("Calculando tama\u00F1o para el parametro '" + symbol.getName() + "' de tipo '" + symbol.getType().getName() + "' con tama\u00F1o " + symbol.getType().getSize());
+				if(symbolParameter.isReference()) {
+					size++; // Si es un parámetro por referencia, se reserva espacio para la dirección.
+				} else {
+					size += symbolParameter.getType().getSize(); // Si es un parámetro por valor, se reserva espacio para el valor.
+				}
+				
+				semanticErrorManager.semanticDebug("[S\u00CDMBOLO]: " + symbol.getName() + ", [SIZE]: " + symbol.getType().getSize() + ", [TIPO]:" + symbol.getType().getName() );
+			}			
+		}
+
+		System.out.println("[SYMBOL TABLE]: params - " + size);
+
+		return size;
+	}
+
+
+:}	
+
+parser code {:
+
+	SyntaxErrorManager syntaxErrorManager = CompilerContext.getSyntaxErrorManager();
+	
+	public void syntax_error(Symbol symbol)
+	{ 
+	    Token token = (Token) symbol.value;
+	    syntaxErrorManager.syntaxError ("Error sintactico", token);	    
+	}
+		
+	public void unrecovered_syntax_error(java_cup.runtime.Symbol symbol)
+	{	
+	    Token token = (Token) symbol.value;
+	    syntaxErrorManager.syntaxFatalError ("Error fatal", token);
+	}
+
+:}
+
+// TERMINALES
+
+terminal Token MULT;
+terminal Token MINUS;
+terminal Token MAYOR;
+terminal Token DISTINTO;
+terminal Token ASIGNACION;
+terminal Token ACCESO; 				// .
+terminal Token PARENTESISAP;
+terminal Token PARENTESISCIERRE;
+terminal Token DELIMCOMENTARIO;
+terminal Token DELIMCADENA;
+terminal Token DELIMLISTA;
+terminal Token DELIMPUNTOCOMA;
+terminal Token DELIMTIPO; 			// :
+terminal Token ENTERO;
+terminal Token BOOLEANO;
+terminal Token CADENACARACTERES;
+terminal Token IDENTIFICADOR;
+terminal Token CONSTANT;
+terminal Token AND;
+terminal Token PUTLINE;
+terminal Token WHILE;
+terminal Token ELSE;
+terminal Token RETURN;
+terminal Token IF;
+terminal Token PROCEDURE;
+terminal Token RECORD;
+terminal Token FUNCTION;
+terminal Token IS;
+terminal Token THEN;
+terminal Token INTEGER;
+terminal Token BOOLEAN;
+terminal Token END;
+terminal Token BEGIN;
+terminal Token LOOP;
+terminal Token OUT;
+terminal Token TYPE;
+terminal Token IDERR;
+
+
+// NO TERMINALES
+
+non terminal  								program;
+non terminal 	Axiom						axiom;
+non terminal    List<DeclSubprograma>		declaraciones;
+non terminal    Cuerpo     					cuerpo;
+non terminal            					declConstantes;
+non terminal    List<DeclSubprograma>		grupoDeclaraciones1;
+non terminal            					declTipos;
+non terminal    List<DeclSubprograma>		grupoDeclaraciones2;
+non terminal            					declVariables;
+non terminal    List<DeclSubprograma>		grupoDeclaraciones3;
+non terminal    List<DeclSubprograma>		declSubprogramas;
+non terminal            					constante;
+non terminal 	Value    					literal;
+non terminal            					declTipo;
+non terminal    DeclCampos					declCampos;
+non terminal	DeclCampo					declCampo;
+non terminal	TypeIF						tipo; // TODO: asegurarme que se puede usar esta clase aquí.
+non terminal	DeclVariable				declVariable;
+non terminal    DeclSubprograma				declSubprograma;
+non terminal    DeclSubprograma				declFunction;
+non terminal    DeclSubprograma				declProcedimiento;
+non terminal    List<DeclParametro>			declParametros;
+non terminal	TypeIF						tipoRetorno;
+non terminal    List<DeclSubprograma>		declaracionesFunction;
+non terminal	CuerpoFunction				cuerpoFunction;
+non terminal    DeclParametro				declParametro;
+non terminal	List<Token>					listaParametros;
+non terminal	Sentencias					sentencias;
+non terminal    Sentencia  					sentencia;
+non terminal    SentenciaNoReturn			sentenciaPutLine;
+non terminal    SentenciaNoReturn			sentenciaAsignacion;
+non terminal	SentenciaIf					sentenciaIf;
+non terminal	SentenciaWhile				sentenciaWhile;
+non terminal    SentenciaReturn				sentenciaReturn;
+non terminal    SentenciaNoReturn			sentenciaProcedimiento;
+non terminal    Ref        					ref;
+non terminal	Expresion					expresion;
+non terminal    ExpresionAccesoRegistro		expresionAccesoRegistro;
+non terminal    Expresion  					expresionAccesoRegistroIntermedia;
+non terminal    SentenciaNoReturn			parametro; // Conceptualmente incorrecto
+non terminal	Expresion					exprFuncion;
+non terminal            					operadorLogico;
+non terminal	Integer    					operadorRelacional;
+non terminal    Integer    					operadorAritmetico;
+non terminal	Operando					operando;
+non terminal    ListaParametrosInvocacion	listaParametrosInvocacion;
+
+
+
+// RELACIONES DE PRECEDENCIA Y ASOCIATIVIDAD
+
+precedence left     AND;
+precedence left     DISTINTO;
+precedence left     MAYOR;
+precedence left     MINUS;
+precedence left     MULT;
+precedence left     IDENTIFICADOR, ACCESO, PARENTESISAP, PARENTESISCIERRE;
+
+
+
+// REGLAS DE PRODUCCIÓN
+start with program;
+
+program ::= 
+  {: 
+		finalCodeFactory.setEnvironment(CompilerContext.getExecutionEnvironment());
+        syntaxErrorManager.syntaxInfo ("Starting parsing..."); 
+		// TODO: seguramente habrá que abrir el ámbito global en otro sitio, 
+		// de momento lo dejo aquí.
+		scopeManager.openScope ("global");
+		syntaxErrorManager.syntaxInfo ("Scope opened: global");
+
+		TypeInteger typeInteger = new TypeInteger(scopeManager.getCurrentScope());
+		TypeBoolean typeBoolean = new TypeBoolean(scopeManager.getCurrentScope());
+		TypeProcedure typeProcedure = new TypeProcedure(scopeManager.getCurrentScope(), TypeSimple.PROCEDURE_NAME);
+		scopeManager.getCurrentScope().getTypeTable().addType(typeInteger);
+		scopeManager.getCurrentScope().getTypeTable().addType(typeBoolean);
+		scopeManager.getCurrentScope().getTypeTable().addType(typeProcedure);
+
+		cadenas.add(cadenaTrue);
+		cadenas.add(cadenaFalse);
+   :}
+  axiom:ax
+  {:   		
+  		// No modificar esta estructura, aunque se pueden añadir más acciones semánticas
+  		
+  		List intermediateCode = ax.getIntermediateCode ();
+  		finalCodeFactory.create (intermediateCode);
+
+  		// En caso de no comentarse las dos sentencias anteriores se puede generar una excepcion
+  		// en las llamadas a cupTest si el compilador no está completo. Esto es debido a que 
+  		// aún no se tendrá implementada la generación de código intermedio ni final.
+  		// Para la entrega final deberán descomentarse y usarse.
+  		
+  		syntaxErrorManager.syntaxInfo ("Parsing process ended.");
+
+		// Se va a cerrar en el cuerpo de los procedimientos.
+		// Mirar también si es mejor abrir el ambito global en otro sitio.
+
+   :};
+
+axiom ::=   PROCEDURE IDENTIFICADOR:id PARENTESISAP PARENTESISCIERRE IS {:
+				// TypeProcedure typeProcedure = new TypeProcedure(scopeManager.getCurrentScope(), TypeSimple.PROCEDURE_NAME);
+				SymbolProcedure symbolProcedure = new SymbolProcedure(scopeManager.getCurrentScope(), id.getLexema().toLowerCase(), scopeManager.searchType(TypeSimple.PROCEDURE_NAME));
+				scopeManager.getCurrentScope().getSymbolTable().addSymbol(symbolProcedure);
+			:}
+            declaraciones:decls
+            cuerpo:c {:
+				if (!c.getIdString().equalsIgnoreCase(id.getLexema())) {
+					semanticErrorManager.semanticFatalError("El cierre del procedimiento principal (" + c.getIdString() + ") no coincide con la apertura (" + id.getLexema() + ")", id);
+				}
+
+				// CÓDIGO INTERMEDIO
+
+				ScopeIF globalScope = scopeManager.getCurrentScope();
+				SymbolTableIF globalSymbolTable = globalScope.getSymbolTable();
+
+				getTableSize(globalSymbolTable);
+
+				int gAddress = 2; // La primera instrucción de salto ocupa 2 direcciones de memoria.
+				for(ScopeIF scope:scopeManager.getAllScopes()) {
+					int localOffset = CAMPOS_FIJOS_RA - 1;
+
+					for (SymbolIF symbol : scope.getSymbolTable().getSymbols()) {
+						TypeIF tipo = symbol.getType();
+						if( symbol instanceof SymbolParameter) {
+							SymbolParameter symbolParameter = (SymbolParameter) symbol;
+							System.out.println("[ADDRESS]: Parametro -> " + symbol.getName() + ", Address -> " + localOffset );
+							
+							if(symbolParameter.isReference()) {
+								localOffset++; 
+							} else {
+								localOffset += tipo.getSize(); 
+							}
+						}
+
+					}
+
+					localOffset++;
+
+					for(SymbolIF symbol : scope.getSymbolTable().getSymbols()) {
+						semanticErrorManager.semanticDebug("[S\u00CDMBOLO]: " + symbol.getName() + ", [SCOPE]: " + scope.getName() + "[TIPO]:" + symbol.getType().getName() );
+						TypeIF tipo = symbol.getType();
+						if ( symbol instanceof SymbolVariable ) {
+							System.out.println("[C\u00D3DIGO INTERMEDIO]: Asignando direcci\u00F3n a variable '" + symbol.getName() + "' de tipo '" + tipo.getName() + "' en el \u00E1mbito '" + scope.getName() + "'");
+							if(scope.getLevel() == 0) {
+								System.out.println("[C\u00D3DIGO INTERMEDIO]: Variable global '" + symbol.getName() + "' asignada a direcci\u00F3n " + gAddress);
+								((SymbolVariable)symbol).setAddress(gAddress + tipo.getSize() - 1);
+								gAddress += tipo.getSize();
+							} else {
+								((SymbolVariable)symbol).setAddress(localOffset);
+								localOffset += tipo.getSize();
+							}
+						}
+
+					}
+					for (TemporalIF temporal : scope.getTemporalTable().getTemporals()) {
+
+						if(temporal.getScope().getLevel() == 0) {
+							System.out.println("[TEMPORAL]: " + temporal + " direccion: " + gAddress);
+        					temporal.setAddress(gAddress++);
+						} else {
+							System.out.println("[TEMPORAL]: " + temporal + " direccion: " + localOffset);
+							temporal.setAddress(localOffset++);
+
+						}
+    				}
+				}
+
+
+
+				Axiom axiom = new Axiom();
+				IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+				LabelFactory lf = new LabelFactory();
+				LabelIF etiquetaInicio = lf.create();
+				icb.addQuadruple(IntermediateCode.BR_INSTR, etiquetaInicio);
+				icb.addQuadruple(IntermediateCode.DAT_INSTR, new IntegerValue(gAddress));
+				icb.addQuadruple(IntermediateCode.INL_INSTR, etiquetaInicio);
+				icb.addQuadruples(c.getIntermediateCode());
+				icb.addQuadruple(IntermediateCode.HLT_INSTR);
+				
+				for(DeclSubprograma declaracionSubprograma:decls) {
+					icb.addQuadruples(declaracionSubprograma.getIntermediateCode());					
+				}
+				for(QuadrupleIF cad:cadenas) {
+					icb.addQuadruple(cad);
+				}
+
+				
+				axiom.setIntermediateCode(icb.create());
+				IntermediateCode.printIntermediateCode(axiom.getIntermediateCode(), axiom);
+				
+
+				scopeManager.closeScope(); // ambito global
+				RESULT = axiom;
+
+			:};  
+            
+                                
+//declaraciones
+declaraciones ::= declConstantes grupoDeclaraciones1:gd1 {: RESULT = gd1; :} | grupoDeclaraciones1:gd1 {: RESULT = gd1; :};
+grupoDeclaraciones1 ::= declTipos grupoDeclaraciones2:gd2 {: RESULT = gd2; :} | grupoDeclaraciones2:gd2 {: RESULT = gd2; :};
+grupoDeclaraciones2 ::= declVariables grupoDeclaraciones3:gd3 {: RESULT = gd3; :} | grupoDeclaraciones3:gd3 {: RESULT = gd3; :};
+grupoDeclaraciones3 ::= declSubprogramas:ds {: RESULT = ds; :} | {: RESULT = new ArrayList<DeclSubprograma>();:};
+
+//declaración de constantes
+declConstantes ::= constante | declConstantes constante ;
+constante ::= IDENTIFICADOR:id DELIMTIPO CONSTANT ASIGNACION literal:lit DELIMPUNTOCOMA {: 
+
+		ScopeIF currentScope = scopeManager.getCurrentScope();
+		SymbolTableIF symbolTable = currentScope.getSymbolTable();
+
+		semanticErrorManager.semanticDebug("Contains symbol '" + id.getLexema() + "'" + ": " + symbolTable.containsSymbol(id.getLexema().toLowerCase()));
+
+		if (symbolTable.containsSymbol(id.getLexema().toLowerCase())) {
+			semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + id.getLexema() + "' ya est\u00E1 declarado en el \u00E1mbito actual", id);
+		} else if(currentScope.getLevel() != 0) {
+			// El analizador sintáctico lo detecta, por lo que esto es innecesario, no lo borro por no tocar lo que funciona
+			semanticErrorManager.semanticFatalError("Las constantes solo pueden ser declaradas en el \u00E1mbito global", id);
+		} else {
+			TypeIF type = currentScope.getTypeTable().getType((lit instanceof IntegerValue)?TypeSimple.INTEGER_NAME:TypeSimple.BOOLEAN_NAME);
+			SymbolConstant symbol =	new SymbolConstant(currentScope, id.getLexema().toLowerCase(), type);
+			symbol.setValue(lit);
+			symbolTable.addSymbol(symbol); 
+			syntaxErrorManager.syntaxInfo("Constante declarada: " + id.getLexema());
+		}
+	:};
+
+literal ::= ENTERO:lit 
+			{: 
+				try {
+					IntegerValue iv = new IntegerValue(Integer.parseInt(lit.getLexema()));
+					RESULT = iv;
+				} catch (NumberFormatException nfe) {
+					semanticErrorManager.semanticFatalError("El valor '" + lit.getLexema() + "' no es un entero v\u00E1lido", lit);
+				}
+			:} | 
+			BOOLEANO:lit
+			{: 
+				BooleanValue bv = new BooleanValue(Boolean.parseBoolean(lit.getLexema().toLowerCase()));
+				RESULT = bv;
+			:};
+
+//declaración de tipos estructurados
+declTipos ::= declTipo | declTipos declTipo ;
+declTipo::= TYPE IDENTIFICADOR:id IS RECORD declCampos:dcs END RECORD DELIMPUNTOCOMA {:
+
+				ScopeIF currentScope = scopeManager.getCurrentScope();
+
+				if(scopeManager.containsType(id.getLexema().toLowerCase())) {
+					semanticErrorManager.semanticFatalError("El tipo '" + id.getLexema() + "' ya est\u00E1 declarado en un \u00E1mbito accesible", id);
+				}
+
+				TypeRecord typeRecord = new TypeRecord(currentScope, id.getLexema().toLowerCase(), dcs.getDeclCampos());
+				currentScope.getTypeTable().addType(typeRecord);
+
+				syntaxErrorManager.syntaxInfo("Tipo declarado: " + id.getLexema());
+	
+			:};
+
+declCampos ::= 	declCampo:dc {:
+					DeclCampos declCampos = new DeclCampos(new ArrayList<>());
+					declCampos.getDeclCampos().add(dc);
+					RESULT = declCampos;
+				:} | 
+				declCampos:dcs declCampo:dc {:
+
+					for(DeclCampo c:dcs.getDeclCampos()) {
+						
+						semanticErrorManager.semanticDebug("Comparando campo '" + c.getName() + "' con campo '" + dc.getName() + "'");
+
+						if(c.getName().equalsIgnoreCase(dc.getName())) {
+							semanticErrorManager.semanticFatalError("El campo '" + dc.getName() + "' ya est\u00E1 declarado en el registro");
+						}
+					}
+
+					dcs.getDeclCampos().add(dc);
+					RESULT = dcs;
+				:};
+declCampo ::= 	IDENTIFICADOR:id DELIMTIPO tipo:t DELIMPUNTOCOMA {:
+					DeclCampo declCampo = new DeclCampo(id.getLexema(), t);
+					RESULT = declCampo;
+				:};
+
+
+//declaración de variables globales
+declVariables ::= declVariable {:
+	syntaxErrorManager.syntaxDebug("Reducido declVariables -> declVariable");
+	:}| declVariables declVariable {:
+	syntaxErrorManager.syntaxDebug("Reducido declVariables -> declVariables declVariable");
+	
+	:}; 
+
+declVariable ::= IDENTIFICADOR:id DELIMTIPO tipo:t DELIMPUNTOCOMA {:
+					
+					ScopeIF currentScope = scopeManager.getCurrentScope();
+					SymbolTableIF symbolTable = currentScope.getSymbolTable();
+					if (symbolTable.containsSymbol(id.getLexema().toLowerCase())) {
+						semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + id.getLexema() + "' ya est\u00E1 declarado en el \u00E1mbito actual", id);
+					} else if (scopeManager.containsSymbol(id.getLexema().toLowerCase()) && scopeManager.searchSymbol(id.getLexema().toLowerCase()) instanceof SymbolProcedure) {
+						semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + id.getLexema() + "' ya est\u00E1 declarado como procedimiento o funci\u00F3n en un \u00E1mbito accesible", id);
+					} else {
+						DeclVariable declVar = new DeclVariable(t);
+						symbolTable.addSymbol(new SymbolVariable(currentScope, id.getLexema().toLowerCase(), t));
+						syntaxErrorManager.syntaxInfo("Variable declarada: " + id.getLexema());
+
+						RESULT = declVar;
+					}
+					:}| 
+                 IDENTIFICADOR:id DELIMLISTA declVariable:declVar 
+				 {: 
+					
+					ScopeIF currentScope = scopeManager.getCurrentScope();
+					SymbolTableIF symbolTable = currentScope.getSymbolTable();
+					if (symbolTable.containsSymbol(id.getLexema().toLowerCase())) {
+						semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + id.getLexema() + "' ya est\u00E1 declarado en el \u00E1mbito actual", id);
+					} else if (scopeManager.containsSymbol(id.getLexema().toLowerCase()) && scopeManager.searchSymbol(id.getLexema().toLowerCase()) instanceof SymbolProcedure) {
+						semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + id.getLexema() + "' ya est\u00E1 declarado como procedimiento o funci\u00F3n en un \u00E1mbito accesible", id);
+					} else { 						
+						symbolTable.addSymbol(new SymbolVariable(currentScope, id.getLexema().toLowerCase(), declVar.getType())); 
+						syntaxErrorManager.syntaxInfo("Variable declarada: " + id.getLexema());
+					}
+						RESULT = declVar;
+					:};
+
+tipo ::= 	INTEGER {: RESULT = scopeManager.searchType(TypeSimple.INTEGER_NAME);:} | 
+			BOOLEAN {: RESULT = scopeManager.searchType(TypeSimple.BOOLEAN_NAME);:} | 
+			IDENTIFICADOR:id {: 
+				syntaxErrorManager.syntaxDebug("Contains type '" + id.getLexema() + "'" + ": " + scopeManager.containsType(id.getLexema().toLowerCase()));
+				if (scopeManager.containsType(id.getLexema().toLowerCase())) {
+					RESULT = scopeManager.searchType(id.getLexema().toLowerCase());
+				} else {
+					syntaxErrorManager.syntaxDebug(scopeManager.toString());
+					semanticErrorManager.semanticFatalError("El tipo '" + id.getLexema() + "' no est\u00E1 declarado", id);
+				}
+			:};
+
+//declaración subprograma
+declSubprogramas ::= 	declSubprograma:ds {:
+							List<DeclSubprograma> declaracionesSubprogramas = new ArrayList<DeclSubprograma>();
+							declaracionesSubprogramas.add(ds);
+							RESULT = declaracionesSubprogramas;
+						:} | 
+						declSubprogramas:dss declSubprograma:ds {:
+							dss.add(ds);
+							RESULT = dss;
+						:};
+declSubprograma ::= declFunction:df {:
+						RESULT = df;
+					:} | 
+					declProcedimiento:dp  {:
+						RESULT = dp;
+					:};
+
+//declaración función 
+declFunction ::= FUNCTION IDENTIFICADOR:id PARENTESISAP declParametros:dps PARENTESISCIERRE RETURN tipoRetorno:tr IS
+				{:
+					ScopeIF currentScope = scopeManager.getCurrentScope();
+					SymbolTableIF symbolTable = currentScope.getSymbolTable();
+
+					if (symbolTable.containsSymbol(id.getLexema().toLowerCase())) {
+						semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + id.getLexema() + "' ya est\u00E1 declarado en el \u00E1mbito actual", id);
+					}
+					
+					SymbolFunction symbolFunction = new SymbolFunction(currentScope, id.getLexema().toLowerCase(), tr);
+					symbolTable.addSymbol(symbolFunction);
+					syntaxErrorManager.syntaxInfo("Funci\u00F3n declarada: " + id.getLexema());
+
+					
+					/*		*******************************************
+							 N U E V O    A M B I T O    A B I E R T O
+							*******************************************
+					===========================================================================================================
+					*/
+					// Abrir el ámbito de la función
+					scopeManager.openScope (id.getLexema().toLowerCase());
+					syntaxErrorManager.syntaxInfo ("Scope opened (funci\u00F3n): " + id.getLexema());
+					ScopeIF functionScope = scopeManager.getCurrentScope();
+					SymbolTableIF functionSymbolTable = functionScope.getSymbolTable();
+					functionSymbolTable.addSymbol(symbolFunction); // Añadir el símbolo de la función a su propia tabla de símbolos para permitir la recursividad.
+
+					List<SymbolParameter> parameters = new ArrayList<>();
+					for(DeclParametro dp:dps) {
+						TypeIF type = dp.getType();
+						for(Token t:dp.getTokens()) {
+							if (functionSymbolTable.containsSymbol(t.getLexema().toLowerCase())) {
+								semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + t.getLexema() + "' ya est\u00E1 declarado en el \u00E1mbito de la funci\u00F3n", t);
+							}
+
+							if (scopeManager.containsSymbol(t.getLexema().toLowerCase()) && (scopeManager.searchSymbol(t.getLexema().toLowerCase()) instanceof SymbolProcedure)) {
+								semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + t.getLexema() + "' ya est\u00E1 declarado como procedimiento o funci\u00F3n en un \u00E1mbito accesible", t);
+							}
+
+							SymbolParameter symbol = new SymbolParameter(scopeManager.getCurrentScope(),t.getLexema().toLowerCase(),type);
+							symbol.setReference(dp.isReference());
+							parameters.add(symbol); 
+							functionSymbolTable.addSymbol(symbol);
+							System.out.println("[PARAMETROS]: DeclFunction ->" + symbol.getName());
+						}
+
+					}
+					symbolFunction.setParameters(parameters);
+
+				:}
+                    declaracionesFunction:df
+					cuerpoFunction:cf {:
+						
+						if (!cf.getIdString().equalsIgnoreCase(id.getLexema())) {
+							semanticErrorManager.semanticFatalError("El identificador del END (" + cf.getIdString() + ") no coincide con el del FUNCTION (" + id.getLexema() + ")", id);
+						}
+
+						if(!tr.equals(cf.getSentencias().getReturnType())) {	
+							semanticErrorManager.semanticFatalError("El tipo de retorno no coincide con el declarado en la funci\u00F3n", id);
+						}
+
+						List<TypeIF> returnTypes = cf.getSentencias().collectReturnTypes();
+						for(TypeIF returnType:returnTypes) {
+							if(!tr.equals(returnType)) {
+								semanticErrorManager.semanticFatalError("El tipo de retorno de una sentencia RETURN no coincide con el declarado en la funci\u00F3n", id);
+							}
+						}
+					
+						DeclSubprograma declaracionSubprograma = new DeclSubprograma();
+						// CÓDIGO INTERMEDIO
+						TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+						IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+						LabelFactory lf = new LabelFactory();
+						TemporalIF temporal = tf.create();
+						LabelIF etiquetaInicio = lf.create(scopeManager.getCurrentScope().getName().toLowerCase());
+						LabelIF etiquetaFin = lf.create(scopeManager.getCurrentScope().getName().toLowerCase() + "_end");
+
+						icb.addQuadruple(IntermediateCode.DECLSUB_INSTR, etiquetaInicio, new IntegerValue(scopeManager.getCurrentScope().getLevel()));
+
+						for(SymbolIF s:scopeManager.getCurrentScope().getSymbolTable().getSymbols()) {
+							if(s instanceof SymbolVariable) {
+								int valor = 0;
+								icb.addQuadruple(IntermediateCode.VARSUB_INSTR, temporal, new IntegerValue(0));
+							}
+						}
+
+						int tVariables = getTableSize(scopeManager.getCurrentScope().getSymbolTable());
+						int tParams = getParamsSize(scopeManager.getCurrentScope().getSymbolTable());
+						int t = tParams + tVariables + scopeManager.getCurrentScope().getTemporalTable().getSize() + CAMPOS_FIJOS_RA;
+							
+						icb.addQuadruple(IntermediateCode.PUNTSUB_INSTR, temporal, t);
+						icb.addQuadruples(cf.getIntermediateCode());
+						icb.addQuadruple(IntermediateCode.FINSUB_INSTR, etiquetaFin, tParams, CAMPOS_FIJOS_RA);//TODO: se puede saber antes no hace falta pasarlo en un operando 
+
+						for(DeclSubprograma ds:df) {
+							icb.addQuadruples(ds.getIntermediateCode());					
+						}
+						declaracionSubprograma.setIntermediateCode(icb.create());
+						System.out.println("[FUNCIONES]:");
+						IntermediateCode.printIntermediateCode(declaracionSubprograma.getIntermediateCode(), declaracionSubprograma);
+
+
+						// Cerrar el ámbito de la función
+						scopeManager.closeScope ();
+						syntaxErrorManager.syntaxInfo ("Scope closed (funci\u00F3n): " + id.getLexema());
+
+						RESULT = declaracionSubprograma;
+
+
+					:} |
+				 FUNCTION IDENTIFICADOR:id PARENTESISAP PARENTESISCIERRE RETURN tipoRetorno:tr IS
+				 {:
+					
+					ScopeIF currentScope = scopeManager.getCurrentScope();
+					SymbolTableIF symbolTable = currentScope.getSymbolTable();
+
+					if (symbolTable.containsSymbol(id.getLexema().toLowerCase())) {
+						semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + id.getLexema() + "' ya est\u00E1 declarado en el \u00E1mbito actual", id);
+					}
+					
+					SymbolFunction symbolFunction = new SymbolFunction(currentScope, id.getLexema().toLowerCase(), tr);
+					symbolTable.addSymbol(symbolFunction);
+					syntaxErrorManager.syntaxInfo("Funci\u00F3n declarada: " + id.getLexema());
+
+					// Abrir el ámbito de la función
+					scopeManager.openScope (id.getLexema().toLowerCase());
+					syntaxErrorManager.syntaxInfo ("Scope opened (funci\u00F3n): " + id.getLexema());
+					scopeManager.getCurrentScope().getSymbolTable().addSymbol(symbolFunction); // Añadir el símbolo de la función a su propia tabla de símbolos para permitir la recursividad.
+
+				:}
+				    declaracionesFunction:df
+					cuerpoFunction:cf {:
+						if (!cf.getIdString().equalsIgnoreCase(id.getLexema())) {
+							semanticErrorManager.semanticFatalError("El identificador del END (" + cf.getIdString() + ") no coincide con el del FUNCTION (" + id.getLexema() + ")", id);
+						}
+						if(!tr.equals(cf.getSentencias().getReturnType())) {	
+							semanticErrorManager.semanticFatalError("El tipo de retorno no coincide con el declarado en la funci\u00F3n", id);
+						}
+						List<TypeIF> returnTypes = cf.getSentencias().collectReturnTypes();
+						for(TypeIF returnType:returnTypes) {
+							if(!tr.equals(returnType)) {
+								semanticErrorManager.semanticFatalError("El tipo de retorno de una sentencia RETURN no coincide con el declarado en la funci\u00F3n", id);
+							}
+						}
+
+					
+						DeclSubprograma declaracionSubprograma = new DeclSubprograma();
+						// CÓDIGO INTERMEDIO
+						TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+						IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+						LabelFactory lf = new LabelFactory();
+						TemporalIF temporal = tf.create();
+						LabelIF etiquetaInicio = lf.create(scopeManager.getCurrentScope().getName().toLowerCase());
+						LabelIF etiquetaFin = lf.create(scopeManager.getCurrentScope().getName().toLowerCase() + "_end");
+
+						icb.addQuadruple(IntermediateCode.DECLSUB_INSTR, etiquetaInicio, new IntegerValue(scopeManager.getCurrentScope().getLevel()));
+
+						for(SymbolIF s:scopeManager.getCurrentScope().getSymbolTable().getSymbols()) {
+							if(s instanceof SymbolVariable) {
+								int valor = 0;
+								icb.addQuadruple(IntermediateCode.VARSUB_INSTR, temporal, new IntegerValue(0));
+							}
+						}
+
+						int tVariables = getTableSize(scopeManager.getCurrentScope().getSymbolTable());
+						int t = tVariables + scopeManager.getCurrentScope().getTemporalTable().getSize() + CAMPOS_FIJOS_RA;
+							
+						icb.addQuadruple(IntermediateCode.PUNTSUB_INSTR, temporal, t);
+						icb.addQuadruples(cf.getIntermediateCode());
+						icb.addQuadruple(IntermediateCode.FINSUB_INSTR, etiquetaFin, 0, CAMPOS_FIJOS_RA); 
+
+						for(DeclSubprograma ds:df) {
+							icb.addQuadruples(ds.getIntermediateCode());					
+						}
+
+						declaracionSubprograma.setIntermediateCode(icb.create());
+						System.out.println("[FUNCIONES]:");
+						IntermediateCode.printIntermediateCode(declaracionSubprograma.getIntermediateCode(), declaracionSubprograma);
+
+						// Cerrar el ámbito de la función
+						scopeManager.closeScope ();
+						syntaxErrorManager.syntaxInfo ("Scope closed (funci\u00F3n): " + id.getLexema());
+
+						RESULT = declaracionSubprograma;
+
+					:};	
+				
+declParametros ::= 	declParametro:dp DELIMPUNTOCOMA declParametros:dps {: 
+						
+						syntaxErrorManager.syntaxDebug("declParametro:dp DELIMPUNTOCOMA declParametros:dps");
+
+						// TODO: vigilar este código.
+						for(DeclParametro existingDp:dps) {
+							for(Token existingToken:existingDp.getTokens()) {
+								for(Token newToken:dp.getTokens()) {
+									if(existingToken.getLexema().equalsIgnoreCase(newToken.getLexema())) {
+										semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + newToken.getLexema() + "' ya est\u00E1 declarado en la lista de par\u00E1metros", newToken);
+									}
+								}
+							}
+						}
+
+						dps.add(dp);
+						RESULT = dps;
+
+					:} | 
+					declParametro:dp {:
+						List<DeclParametro> dps = new ArrayList<>();
+						dps.add(dp);
+						RESULT = dps;	
+					:} ;	
+declParametro ::= 	listaParametros:lp DELIMTIPO tipo:t {:
+						DeclParametro dp = new DeclParametro(lp,t);
+						RESULT = dp;
+					:} | 
+					listaParametros:lp DELIMTIPO OUT tipo:t {:
+						DeclParametro dp = new DeclParametro(lp, t);
+						dp.setReference();
+						RESULT 	= dp;
+					:};
+					
+listaParametros ::= IDENTIFICADOR:id DELIMLISTA listaParametros:lp {:
+
+						for(Token token : lp) {
+							if(token.getLexema().equalsIgnoreCase(id.getLexema())) {
+								semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + id.getLexema() + "' ya est\u00E1 declarado en la lista de par\u00E1metros", id);
+							}
+						}
+
+						lp.add(id);
+						System.out.println("[PARAMETRO]: A\u00D1ADIDO ->" + id.getLexema() );
+						RESULT = lp;
+					:} | 
+					IDENTIFICADOR:id {:
+						List<Token> tokens = new ArrayList<>();
+						tokens.add(id);	
+						System.out.println("[PARAMETRO]: A\u00D1ADIDO ->" + id.getLexema() );
+						RESULT = tokens;
+					:};
+
+tipoRetorno ::= INTEGER {:
+					RESULT = scopeManager.searchType(TypeSimple.INTEGER_NAME);
+				:} | 
+				BOOLEAN {:
+					RESULT = scopeManager.searchType(TypeSimple.BOOLEAN_NAME);
+				:};
+
+declaracionesFunction ::= grupoDeclaraciones1:gd1 {: RESULT = gd1; :};
+
+                    
+cuerpoFunction ::=  BEGIN 
+                       sentencias:ss
+                    END IDENTIFICADOR:id DELIMPUNTOCOMA {:
+
+						if(!ss.hasReturn()) {
+							semanticErrorManager.semanticFatalError("No hay sentencia RETURN para la funci\u00F3n " + id.getLexema());
+						}
+
+						CuerpoFunction cuerpo = new CuerpoFunction(id.getLexema().toLowerCase(), ss);
+						cuerpo.setIntermediateCode(ss.getIntermediateCode());
+						IntermediateCode.printIntermediateCode(cuerpo.getIntermediateCode(), cuerpo);
+						RESULT = cuerpo;
+					:};
+                                     
+//declaración procedimiento 
+declProcedimiento ::= PROCEDURE IDENTIFICADOR:id PARENTESISAP declParametros:dps PARENTESISCIERRE IS // TODO: manejar los parametros igual que en las funciones.
+					  {:
+
+						ScopeIF currentScope = scopeManager.getCurrentScope();
+						SymbolTableIF symbolTable = currentScope.getSymbolTable();
+
+						if (symbolTable.containsSymbol(id.getLexema().toLowerCase())) {
+							semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + id.getLexema() + "' ya est\u00E1 declarado en el \u00E1mbito actual", id);
+						}
+
+						SymbolProcedure symbolProcedure = new SymbolProcedure(currentScope, id.getLexema().toLowerCase(), scopeManager.searchType(TypeSimple.PROCEDURE_NAME));
+
+						symbolTable.addSymbol(symbolProcedure);
+						syntaxErrorManager.syntaxInfo("Procedimiento declarado: " + id.getLexema());
+
+
+						// Abrir el ámbito del procedimiento
+						scopeManager.openScope (id.getLexema().toLowerCase());
+						syntaxErrorManager.syntaxInfo ("Scope opened (procedimiento): " + id.getLexema());
+
+						ScopeIF procedureScope = scopeManager.getCurrentScope();
+						SymbolTableIF procedureSymbolTable = procedureScope.getSymbolTable();
+						procedureSymbolTable.addSymbol(symbolProcedure); 
+
+						List<SymbolParameter> parameters = new ArrayList<>();
+						
+						for(DeclParametro dp:dps) {
+							TypeIF type = dp.getType();
+							for(Token t:dp.getTokens()) {
+								if (procedureSymbolTable.containsSymbol(t.getLexema().toLowerCase())) {
+									semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + t.getLexema() + "' ya est\u00E1 declarado en el \u00E1mbito del procedimiento", t);
+								}
+								
+								if (scopeManager.containsSymbol(t.getLexema().toLowerCase()) && (scopeManager.searchSymbol(t.getLexema().toLowerCase()) instanceof SymbolProcedure)) {
+									semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + t.getLexema() + "' ya est\u00E1 declarado como procedimiento o funci\u00F3n en un \u00E1mbito accesible", t);
+								}
+
+								SymbolParameter symbol = new SymbolParameter(scopeManager.getCurrentScope(),t.getLexema().toLowerCase(),type);
+								symbol.setReference(dp.isReference());
+								parameters.add(symbol);
+								procedureSymbolTable.addSymbol(symbol);
+							}
+						}
+						symbolProcedure.setParameters(parameters);
+					  :}
+                         declaracionesFunction:df
+                         cuerpo:c {:
+							if (!c.getIdString().equalsIgnoreCase(id.getLexema())) {
+								semanticErrorManager.semanticFatalError("El identificador del END (" + c.getIdString() + ") no coincide con el del PROCEDURE (" + id.getLexema() + ")", id);
+							}
+
+							List<TypeIF> returnTypes = c.getSentencias().collectReturnTypes();
+							if(!returnTypes.isEmpty()) {
+								semanticErrorManager.semanticFatalError("No puede haber sentencias RETURN en un procedimiento", id);
+							}
+
+							DeclSubprograma declaracionSubprograma = new DeclSubprograma();
+							// CÓDIGO INTERMEDIO
+							TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+							IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+							LabelFactory lf = new LabelFactory();
+							TemporalIF temporal = tf.create();
+							LabelIF etiquetaInicio = lf.create(scopeManager.getCurrentScope().getName().toLowerCase());
+							LabelIF etiquetaFin = lf.create(scopeManager.getCurrentScope().getName().toLowerCase() + "_end");
+
+							icb.addQuadruple(IntermediateCode.DECLSUB_INSTR, etiquetaInicio, new IntegerValue(scopeManager.getCurrentScope().getLevel()));
+
+							for(SymbolIF s:scopeManager.getCurrentScope().getSymbolTable().getSymbols()) {
+								if(s instanceof SymbolVariable) {
+									int valor = 0;
+									icb.addQuadruple(IntermediateCode.VARSUB_INSTR, temporal, new IntegerValue(0));
+
+								}
+							}
+
+							int tVariables = getTableSize(scopeManager.getCurrentScope().getSymbolTable());
+							int tParams = getParamsSize(scopeManager.getCurrentScope().getSymbolTable());
+							int t = tParams + tVariables + scopeManager.getCurrentScope().getTemporalTable().getSize() + CAMPOS_FIJOS_RA;
+							
+							icb.addQuadruple(IntermediateCode.PUNTSUB_INSTR, temporal, t);
+							icb.addQuadruples(c.getIntermediateCode());
+							icb.addQuadruple(IntermediateCode.FINSUB_INSTR, etiquetaFin, tParams, CAMPOS_FIJOS_RA);//TODO: se puede saber antes no hace falta pasarlo en un operando 
+
+							for(DeclSubprograma ds:df) {
+								icb.addQuadruples(ds.getIntermediateCode());					
+							}
+
+							declaracionSubprograma.setIntermediateCode(icb.create());
+							System.out.println("[FUNCIONES]:");
+							IntermediateCode.printIntermediateCode(declaracionSubprograma.getIntermediateCode(), declaracionSubprograma);
+
+							// Cerrar el ámbito del procedimiento
+							int level = scopeManager.getCurrentScope().getLevel();
+							if(level != 0) // comprobacion innecesaria, el nivel 0 tiene otra produccion en axiom
+								scopeManager.closeScope ();
+							syntaxErrorManager.syntaxInfo ("Scope closed" + (level == 0?": global":" (procedimiento): " + id.getLexema()) );
+
+							RESULT = declaracionSubprograma;
+
+						:} | 
+						 
+						 PROCEDURE IDENTIFICADOR:id PARENTESISAP PARENTESISCIERRE IS 
+					  {:
+						ScopeIF currentScope = scopeManager.getCurrentScope();
+						SymbolTableIF symbolTable = currentScope.getSymbolTable();
+
+						if (symbolTable.containsSymbol(id.getLexema().toLowerCase())) {
+							semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + id.getLexema() + "' ya est\u00E1 declarado en el \u00E1mbito actual", id);
+						}
+
+						SymbolProcedure symbolProcedure = new SymbolProcedure(currentScope, id.getLexema().toLowerCase(), scopeManager.searchType(TypeSimple.PROCEDURE_NAME));
+						symbolTable.addSymbol(symbolProcedure);
+						syntaxErrorManager.syntaxInfo("Procedimiento declarado: " + id.getLexema());
+						
+						// Abrir el ámbito del procedimiento
+						scopeManager.openScope (id.getLexema().toLowerCase());
+						syntaxErrorManager.syntaxInfo ("Scope opened (procedimiento): " + id.getLexema());
+						scopeManager.getCurrentScope().getSymbolTable().addSymbol(symbolProcedure); 
+					  :}
+                         declaracionesFunction:df
+                         cuerpo:c {:
+							if (!c.getIdString().equalsIgnoreCase(id.getLexema())) {
+								semanticErrorManager.semanticFatalError("El identificador del END (" + c.getIdString() + ") no coincide con el del PROCEDURE (" + id.getLexema() + ")", id);
+							}
+
+							List<TypeIF> returnTypes = c.getSentencias().collectReturnTypes();
+							if(!returnTypes.isEmpty()) {
+								semanticErrorManager.semanticFatalError("No puede haber sentencias RETURN en un procedimiento", id);
+							}
+
+							DeclSubprograma declaracionSubprograma = new DeclSubprograma();
+							// CÓDIGO INTERMEDIO
+							TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+							IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+							LabelFactory lf = new LabelFactory();
+							TemporalIF temporal = tf.create();
+							LabelIF etiquetaInicio = lf.create(scopeManager.getCurrentScope().getName().toLowerCase());
+							LabelIF etiquetaFin = lf.create(scopeManager.getCurrentScope().getName().toLowerCase() + "_end");
+
+							icb.addQuadruple(IntermediateCode.DECLSUB_INSTR, etiquetaInicio, new IntegerValue(scopeManager.getCurrentScope().getLevel()));
+
+							for(SymbolIF s:scopeManager.getCurrentScope().getSymbolTable().getSymbols()) {
+								if(s instanceof SymbolVariable) {
+									int valor = 0;
+									icb.addQuadruple(IntermediateCode.VARSUB_INSTR, temporal, new IntegerValue(0));
+
+								}
+							}
+
+							int tVariables = getTableSize(scopeManager.getCurrentScope().getSymbolTable());
+							int t = tVariables + scopeManager.getCurrentScope().getTemporalTable().getSize() + CAMPOS_FIJOS_RA;
+							
+							icb.addQuadruple(IntermediateCode.PUNTSUB_INSTR, temporal, t);
+							icb.addQuadruples(c.getIntermediateCode());
+							icb.addQuadruple(IntermediateCode.FINSUB_INSTR, etiquetaFin, 0, CAMPOS_FIJOS_RA); 
+
+							for(DeclSubprograma ds:df) {
+								icb.addQuadruples(ds.getIntermediateCode());					
+							}
+
+							declaracionSubprograma.setIntermediateCode(icb.create());
+							System.out.println("[FUNCIONES]:");
+							IntermediateCode.printIntermediateCode(declaracionSubprograma.getIntermediateCode(), declaracionSubprograma);
+
+							// Cerrar el ámbito del procedimiento
+							int level = scopeManager.getCurrentScope().getLevel();
+							if(level != 0) // comprobacion innecesaria, el nivel 0 tiene otra produccion en axiom
+								scopeManager.closeScope ();
+							syntaxErrorManager.syntaxInfo ("Scope closed" + (level == 0?": global": " (procedimiento): " + id.getLexema()) );
+
+							RESULT = declaracionSubprograma;
+
+						:};          
+
+//cuerpo
+                    
+cuerpo ::=  BEGIN 
+                 sentencias:ss
+            END IDENTIFICADOR:id DELIMPUNTOCOMA
+			{:
+				// CÓDIGO INTERMEDIO
+				Cuerpo cuerpo = new Cuerpo(id.getLexema().toLowerCase(), ss);
+				cuerpo.setIntermediateCode(ss.getIntermediateCode());
+				IntermediateCode.printIntermediateCode(cuerpo.getIntermediateCode(), cuerpo);
+				RESULT = cuerpo;
+			:} | 
+            BEGIN 
+            END IDENTIFICADOR:id DELIMPUNTOCOMA
+			{:	
+				Cuerpo cuerpo = new Cuerpo(id.getLexema().toLowerCase(), new Sentencias()); 
+				cuerpo.setIntermediateCode(new ArrayList<>());
+				RESULT = cuerpo;
+			:};
+                        
+//sentencias                        
+sentencias ::= 	sentencia:s sentencias:ss {:
+					ss.addSentencia(s);
+					IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+					icb.addQuadruples(s.getIntermediateCode());
+					icb.addQuadruples(ss.getIntermediateCode());
+					ss.setIntermediateCode(icb.create());
+
+					IntermediateCode.printIntermediateCode(ss.getIntermediateCode(), ss);
+					RESULT = ss;
+				:} | 
+				sentencia:s {:
+					Sentencias sentencias = new Sentencias();
+					sentencias.addSentencia(s);
+					sentencias.setIntermediateCode(s.getIntermediateCode());
+
+					IntermediateCode.printIntermediateCode(sentencias.getIntermediateCode(), sentencias);
+					RESULT = sentencias;
+				:};
+sentencia ::= 	sentenciaPutLine:spl {:
+					RESULT = spl;
+				:}| 
+				sentenciaAsignacion:sa {:
+					RESULT = sa;
+				:} | 
+				sentenciaIf:sif {:	
+					RESULT = sif;
+
+				:} | 
+				sentenciaWhile:sw {: // No es seguro que entre en el while por tanto, no sirve como sentencia return. Comprobar los casos en los que entra si o si, se complicaría demasiado
+					RESULT = sw;
+				:} | 
+				sentenciaReturn:sr {:
+					RESULT = sr;
+				:} | 
+				sentenciaProcedimiento:sp {: // Esta se refiere tanto a funciones como a procedimientos
+					RESULT = sp;
+				:};
+       
+//sentencia asignación            
+sentenciaAsignacion ::= ref:r ASIGNACION expresion:e DELIMPUNTOCOMA {:
+							if(!r.getType().equals(e.getType())) {
+								semanticErrorManager.semanticFatalError("Tipos incompatibles en la asignaci\u00F3n: " + r.getType().getName() + " != " + e.getType().getName());
+							}
+							// CÓDIGO INTERMEDIO
+							IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+							TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+							TemporalIF temporalRef = r.getTemporal(); // es un puntero si o si
+							TemporalIF temporalExpresion = e.getTemporal(); // puede ser un puntero o un valor
+							icb.addQuadruples(e.getIntermediateCode());
+							icb.addQuadruples(r.getIntermediateCode());
+
+
+							if(r.getType() instanceof TypeRecord) { 
+								// Si la referencia es tipo record la expresion tambien, eso está comprobado antes en el semantico
+								// Tambien si son tipo record son punteros, desde expresiones susceptibles de ser punteros solo llegan punteros hasta aqui
+								int size = ((TypeRecord)r.getType()).getSize();
+								while ( size -- > 0 ) {
+
+									TemporalIF temporalValor = tf.create();
+									icb.addQuadruple(IntermediateCode.MVP_INSTR, temporalValor, temporalExpresion);
+									icb.addQuadruple(IntermediateCode.STP_INSTR, temporalRef, temporalValor);
+									icb.addQuadruple(IntermediateCode.SUB_INSTR, temporalRef, temporalRef, new IntegerValue(1));
+									icb.addQuadruple(IntermediateCode.SUB_INSTR, temporalExpresion, temporalExpresion, new IntegerValue(1));
+
+								}
+
+							} else { 
+								if(e.isReference()) { // si la expresion es un puntero sacamos el valor de donde apunta
+							
+									TemporalIF temporalValor = tf.create();
+									icb.addQuadruple(IntermediateCode.MVP_INSTR, temporalValor, temporalExpresion, new Label("ExpREF en sentenciaAsignacion"));
+									temporalExpresion = temporalValor;
+								}
+								icb.addQuadruple(IntermediateCode.STP_INSTR, temporalRef, temporalExpresion); // guardamos donde apunta la referencia el valor que hemos sacado o que venia de la expresion
+							}
+
+							SentenciaNoReturn snr = new SentenciaNoReturn();
+							snr.setIntermediateCode(icb.create());
+							IntermediateCode.printIntermediateCode(snr.getIntermediateCode(), snr);
+							RESULT = snr;
+						:};
+
+ref ::= IDENTIFICADOR:id {:
+				if(!scopeManager.containsSymbol(id.getLexema().toLowerCase())) {
+					semanticErrorManager.semanticFatalError( "El s\u00EDmbolo '" + id.getLexema() + "' no est\u00E1 declarado", id);
+				}
+				SymbolIF symbol = scopeManager.searchSymbol(id.getLexema().toLowerCase());
+				if(!(symbol instanceof SymbolVariable) && !(symbol instanceof SymbolParameter)) { 
+					semanticErrorManager.semanticFatalError( "El s\u00EDmbolo '" + id.getLexema() + "' no es una variable, ni un parametro", id); 
+				}
+				// CÓDIGO INTERMEDIO
+				Ref ref = new Ref(symbol.getType());
+				TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+				TemporalIF temporal = tf.create();
+				IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+				Variable variable = new Variable(id.getLexema(), symbol.getScope());
+				if(symbol instanceof SymbolParameter && ((SymbolParameter)symbol).isReference()) {
+					icb.addQuadruple(IntermediateCode.MV_INSTR, temporal, variable);
+				} else {
+					icb.addQuadruple(IntermediateCode.MVA_INSTR, temporal, variable);
+				}
+				ref.setIntermediateCode(icb.create());
+				ref.setTemporal(temporal);
+
+				IntermediateCode.printIntermediateCode(ref.getIntermediateCode(), ref );
+				ref.setGlobal(symbol.getScope().getLevel() == 0);
+				RESULT = ref;
+					
+		:} | 
+		expresionAccesoRegistroIntermedia:eari {: // El temporal va a tener la dirección del campo al que se accede, por lo que en sentenciaAsignacion puedo guardar el valor de la expresion en esa direccion
+			// CÓDIGO INTERMEDIO
+			Ref ref = new Ref(eari.getType());
+			ref.setTemporal(eari.getTemporal());
+			ref.setIntermediateCode(eari.getIntermediateCode());
+			//System.out.println("[C\u00D3DIGO INTERMEDIO]: " + eari.getIntermediateCode());
+			IntermediateCode.printIntermediateCode(eari.getIntermediateCode(), eari);
+			ref.setGlobal(eari.isGlobal());
+			RESULT = ref;	
+		:};
+
+
+//sentencia if
+sentenciaIf ::= IF expresion:exp THEN sentencias:ss END IF DELIMPUNTOCOMA {:
+						// Comprobar que la expresión es de tipo booleano
+						if (!exp.getType().getName().equalsIgnoreCase(TypeSimple.BOOLEAN_NAME)) {
+							semanticErrorManager.semanticFatalError("La expresi\u00F3n de la sentencia IF debe ser de tipo BOOLEAN");
+						}
+
+						// CÓDIGO INTERMEDIO
+						SentenciaIf si = new SentenciaIf(ss);
+						LabelFactory lf = new LabelFactory();
+						//LabelIF elseLabel = lf.create();
+						LabelIF finIfLabel = lf.create();
+
+						TemporalIF temporalExpresion = exp.getTemporal();
+						IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+						icb.addQuadruples(exp.getIntermediateCode());
+						if(exp.isReference()) {
+							TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+							TemporalIF temp = tf.create();
+							icb.addQuadruple(IntermediateCode.MVP_INSTR, temp, temporalExpresion, new Label("ExpREF en sentenciaIf"));
+							temporalExpresion = temp;
+						}
+						icb.addQuadruple(IntermediateCode.BRF_INSTR, temporalExpresion, finIfLabel);
+						icb.addQuadruples(ss.getIntermediateCode()); 
+						icb.addQuadruple(IntermediateCode.INL_INSTR, finIfLabel);
+
+						si.setIntermediateCode(icb.create());
+						// System.out.println("[C\u00D3DIGO INTERMEDIO: ]" + si.getIntermediateCode());
+						IntermediateCode.printIntermediateCode(si.getIntermediateCode(), si);
+						RESULT = si;
+
+				:} | 
+				IF expresion:exp THEN sentencias:ss ELSE sentencias:sselse END IF DELIMPUNTOCOMA {:
+						// Comprobar que la expresión es de tipo booleano
+						if (!exp.getType().getName().equalsIgnoreCase(TypeSimple.BOOLEAN_NAME)) {
+							semanticErrorManager.semanticFatalError("La expresi\u00F3n de la sentencia IF debe ser de tipo BOOLEAN");
+						}
+
+						// CÓDIGO INTERMEDIO
+						SentenciaIf si = new SentenciaIf(ss, sselse);
+						LabelFactory lf = new LabelFactory();
+						LabelIF elseLabel = lf.create();
+						LabelIF finIfLabel = lf.create();
+
+						TemporalIF temporalExpresion = exp.getTemporal();
+						IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+						icb.addQuadruples(exp.getIntermediateCode());
+						if(exp.isReference()) {
+							TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+							TemporalIF temp = tf.create();
+							icb.addQuadruple(IntermediateCode.MVP_INSTR, temp, temporalExpresion, new Label("ExpREF en sentenciaIf"));
+							temporalExpresion = temp;
+						}
+						icb.addQuadruple(IntermediateCode.BRF_INSTR, temporalExpresion, elseLabel);
+						icb.addQuadruples(ss.getIntermediateCode());
+						icb.addQuadruple(IntermediateCode.BR_INSTR, finIfLabel);
+
+						icb.addQuadruple(IntermediateCode.INL_INSTR, elseLabel);
+						icb.addQuadruples(sselse.getIntermediateCode());
+						icb.addQuadruple(IntermediateCode.INL_INSTR, finIfLabel);
+
+						si.setIntermediateCode(icb.create());
+
+						IntermediateCode.printIntermediateCode(si.getIntermediateCode(), si);
+						RESULT = si;
+				:};
+
+//sentencia while
+sentenciaWhile ::= 	WHILE expresion:exp LOOP sentencias:ss END LOOP DELIMPUNTOCOMA {:
+						// Comprobar que la expresión es de tipo booleano
+						if (!exp.getType().getName().equalsIgnoreCase(TypeSimple.BOOLEAN_NAME)) {
+							semanticErrorManager.semanticFatalError("La expresi\u00F3n de la sentencia WHILE debe ser de tipo BOOLEAN");
+						}
+
+						// CÓDIGO INTERMEDIO
+						SentenciaWhile sw = new SentenciaWhile(ss);
+						LabelFactory lf = new LabelFactory();
+						LabelIF finWhileLabel = lf.create();
+						LabelIF inicioWhileLabel = lf.create();
+
+						TemporalIF temporalExpresion = exp.getTemporal();
+						IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+
+						icb.addQuadruple(IntermediateCode.INL_INSTR, inicioWhileLabel);
+						icb.addQuadruples(exp.getIntermediateCode());
+						if(exp.isReference()) {
+							TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+							TemporalIF temp = tf.create();
+							icb.addQuadruple(IntermediateCode.MVP_INSTR, temp, temporalExpresion, new Label("ExpREF en sentenciaWhile"));
+							temporalExpresion = temp;
+						}
+						icb.addQuadruple(IntermediateCode.BRF_INSTR, temporalExpresion, finWhileLabel);
+						icb.addQuadruples(ss.getIntermediateCode());
+						icb.addQuadruple(IntermediateCode.BR_INSTR, inicioWhileLabel);
+						icb.addQuadruple(IntermediateCode.INL_INSTR, finWhileLabel);
+						sw.setIntermediateCode(icb.create());
+
+						IntermediateCode.printIntermediateCode(sw.getIntermediateCode(), sw);
+						RESULT = sw;
+
+					:};
+
+
+//sentencia Put_line
+sentenciaPutLine ::= PUTLINE PARENTESISAP parametro:p PARENTESISCIERRE DELIMPUNTOCOMA {:
+						RESULT = p;
+					:};
+// Parametro para la sentencia Put_line.
+parametro ::= 	expresion:e {:
+					// CÓDIGO INTERMEDIO
+					// Conceptualmente el código intermedio aquí no es correcto, 
+					// pero teniendo en cuenta que parametro solo se usa para PUT_LINE
+					// puedo hacerlo aquí
+					SentenciaNoReturn snr = new SentenciaNoReturn();
+					IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+					TemporalIF temporalExpresion = e.getTemporal();
+					icb.addQuadruples(e.getIntermediateCode());
+
+					semanticErrorManager.semanticDebug("El tipo del parametro de PUT_LINE es " + e.getType());
+
+					if(e.isReference()) {
+						TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+						TemporalIF temp = tf.create();
+						icb.addQuadruple(IntermediateCode.MVP_INSTR, temp, temporalExpresion, new Label("ExpREF en parametro de PUT_LINE"));
+						temporalExpresion = temp;
+					}
+
+					if(e.getType().getName().equalsIgnoreCase(TypeSimple.BOOLEAN_NAME)) {
+						
+						LabelFactory lf = new LabelFactory();
+						LabelIF writeFalseLabel = lf.create();
+						LabelIF finLabel = lf.create();
+
+						icb.addQuadruple(IntermediateCode.BRF_INSTR, temporalExpresion, writeFalseLabel);
+						icb.addQuadruple(IntermediateCode.WRTSTR_INSTR, trueLabel);
+
+						icb.addQuadruple(IntermediateCode.BR_INSTR, finLabel);
+						icb.addQuadruple(IntermediateCode.INL_INSTR, writeFalseLabel);
+						
+						icb.addQuadruple(IntermediateCode.WRTSTR_INSTR, falseLabel);
+						icb.addQuadruple(IntermediateCode.INL_INSTR, finLabel);
+						
+					} else if(e.getType().getName().equalsIgnoreCase(TypeSimple.INTEGER_NAME)) {
+						icb.addQuadruple(IntermediateCode.WRTINT_INSTR, temporalExpresion);
+					} else {
+						semanticErrorManager.semanticFatalError("El par\u00E1metro de PUT_LINE debe ser de tipo INTEGER o BOOLEAN");
+					}
+					snr.setIntermediateCode(icb.create());
+					IntermediateCode.printIntermediateCode(snr.getIntermediateCode(), snr);
+					RESULT = snr;
+				:}
+| 				CADENACARACTERES:cc {:
+					SentenciaNoReturn snr = new SentenciaNoReturn();
+					IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+					String cadena = cc.getLexema();
+					LabelFactory lf = new LabelFactory();
+					LabelIF lb = lf.create();
+					cadenas.add(new Quadruple(IntermediateCode.CADENA_NEMO, new Label(cadena), lb));
+					icb.addQuadruple(IntermediateCode.WRTSTR_INSTR,lb);
+
+					snr.setIntermediateCode(icb.create());
+					IntermediateCode.printIntermediateCode(snr.getIntermediateCode(),snr);
+					RESULT = snr;
+				:};
+
+//sentencia Return 
+sentenciaReturn ::= RETURN expresion:ex DELIMPUNTOCOMA {:
+						SentenciaReturn sr = new SentenciaReturn(ex.getType());
+						TemporalIF temporalExpresion = ex.getTemporal();
+
+						IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+						LabelFactory lf = new LabelFactory();
+						LabelIF labelFin = lf.create(scopeManager.getCurrentScope().getName().toLowerCase() + "_end");
+						icb.addQuadruples(ex.getIntermediateCode());
+						if(ex.isReference()) {
+							TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+							TemporalIF temp = tf.create();
+							icb.addQuadruple(IntermediateCode.MVP_INSTR, temp, temporalExpresion, new Label("ExpREF en sentenciaReturn"));
+							temporalExpresion = temp;
+						}
+						icb.addQuadruple(IntermediateCode.RET_INSTR, temporalExpresion, labelFin);
+						sr.setIntermediateCode(icb.create());
+						IntermediateCode.printIntermediateCode(sr.getIntermediateCode(), sr);
+						RESULT = sr;
+					:};   
+
+
+
+//sentencia llamada procedimiento
+sentenciaProcedimiento ::= 	exprFuncion:ex DELIMPUNTOCOMA {:
+
+								if(ex.isFunction()) {
+									semanticErrorManager.semanticFatalError("Una funci\u00F3n, no es una sentencia v\u00E1lida. La funci\u00F3n " + ex.getToken().getLexema() + " debe ser un procedimiento en este punto.", ex.getToken());
+								}
+								SentenciaNoReturn snr = new SentenciaNoReturn();
+								IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+								icb.addQuadruples(ex.getIntermediateCode());
+								snr.setIntermediateCode(icb.create());
+								IntermediateCode.printIntermediateCode(snr.getIntermediateCode(), snr);
+								RESULT = snr;
+							:};
+
+
+
+//expresiones
+expresion ::=       expresion:e1 operadorLogico expresion:e2 		{: 
+						if(!e1.getType().getName().equalsIgnoreCase(TypeSimple.BOOLEAN_NAME)) {
+							semanticErrorManager.semanticFatalError("La expresi\u00F3n a la izquierda del operador l\u00F3gico debe ser de tipo BOOLEAN");
+						}
+						if(!e2.getType().getName().equalsIgnoreCase(TypeSimple.BOOLEAN_NAME)) {
+							semanticErrorManager.semanticFatalError("La expresi\u00F3n a la derecha del operador l\u00F3gico debe ser de tipo BOOLEAN");
+						}
+						Expresion e = new Expresion(scopeManager.searchType(TypeSimple.BOOLEAN_NAME)); 
+
+						// CÓDIGO INTERMEDIO
+
+						IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+						TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+						TemporalIF t1 = e1.getTemporal();
+						TemporalIF t2 = e2.getTemporal();
+						TemporalIF t = tf.create();
+
+						icb.addQuadruples(e1.getIntermediateCode());
+						
+						if(e1.isReference()) {
+							TemporalIF temp = tf.create();
+							icb.addQuadruple(IntermediateCode.MVP_INSTR, temp, t1, new Label("ExpREF1 en expresionLogica"));
+							t1 = temp;
+						}
+
+						icb.addQuadruples(e2.getIntermediateCode());
+
+						if(e2.isReference()) {
+							TemporalIF temp = tf.create();
+							icb.addQuadruple(IntermediateCode.MVP_INSTR, temp, t2, new Label("ExpREF2 en expresionLogica"));
+							t2 = temp;
+						}
+
+						icb.addQuadruple(IntermediateCode.AND_INSTR, t, t1, t2);
+
+						e.setTemporal(t);
+						e.setIntermediateCode(icb.create());
+
+						IntermediateCode.printIntermediateCode(e.getIntermediateCode(), e);
+						RESULT = e;
+					:}| 
+                    expresion:e1 operadorRelacional:or expresion:e2 {: 
+
+						if(or == MAYOR_OP && (!e1.getType().equals(scopeManager.searchType(TypeSimple.INTEGER_NAME)) || !e2.getType().equals(scopeManager.searchType(TypeSimple.INTEGER_NAME)))) {
+							semanticErrorManager.semanticFatalError("Tipos no ordinales para el operador MAYOR QUE...");
+						}
+
+						if( !e1.getType().equals(e2.getType()) ) {
+							semanticErrorManager.semanticFatalError("El tipo de las expresiones no coincide"); // TODO: dar mas información del fallo
+						}
+						Expresion e = new Expresion(scopeManager.searchType(TypeSimple.BOOLEAN_NAME)); 
+
+						// CÓDIGO INTERMEDIO
+
+						IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+						TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+						TemporalIF t1 = e1.getTemporal();
+						TemporalIF t2 = e2.getTemporal();
+						TemporalIF t = tf.create();
+
+						icb.addQuadruples(e1.getIntermediateCode());
+						icb.addQuadruples(e2.getIntermediateCode());
+
+						if(e1.getType() instanceof TypeRecord) {
+							
+							TypeRecord tipoRecord = (TypeRecord)e1.getType();
+							int size = tipoRecord.getSize();
+							icb.addQuadruple(IntermediateCode.MV_INSTR, t, new BooleanValue(true));
+							TemporalIF tValor1 = tf.create();
+							TemporalIF tValor2 = tf.create();
+							TemporalIF neqTemporal = tf.create();
+
+							while(size-->0) {
+								
+								icb.addQuadruple(IntermediateCode.MVP_INSTR, tValor1, t1, new Label("Campo de e1 en expresionRelacional"));
+								icb.addQuadruple(IntermediateCode.MVP_INSTR, tValor2, t2, new Label("Campo de e2 en expresionRelacional"));
+								icb.addQuadruple(IntermediateCode.NEQ_INSTR, neqTemporal, tValor1, tValor2); // uso El temporal de valor uno para guardar el resultado
+								icb.addQuadruple(IntermediateCode.NOT_INSTR, neqTemporal, neqTemporal);
+								icb.addQuadruple(IntermediateCode.AND_INSTR, t, t, neqTemporal);
+
+								icb.addQuadruple(IntermediateCode.SUB_INSTR, t1, t1, new IntegerValue(1));
+								icb.addQuadruple(IntermediateCode.SUB_INSTR, t2, t2, new IntegerValue(1));
+							}
+							icb.addQuadruple(IntermediateCode.NOT_INSTR, t, t);
+
+						} else {
+
+							if(e1.isReference()) {
+								TemporalIF temp = tf.create();
+								icb.addQuadruple(IntermediateCode.MVP_INSTR, temp, t1, new Label("ExpREF1 en expresionRelacional"));
+								t1 = temp;
+							}
+							
+							if(e2.isReference()) {
+								TemporalIF temp = tf.create();
+								icb.addQuadruple(IntermediateCode.MVP_INSTR, temp, t2, new Label("ExpREF2 en expresionRelacional"));
+								t2 = temp;
+							}
+							String operacion = (or == MAYOR_OP)?IntermediateCode.GR_INSTR:IntermediateCode.NEQ_INSTR;
+							icb.addQuadruple(operacion, t, t1, t2);
+						}
+						e.setTemporal(t);
+						e.setIntermediateCode(icb.create());
+
+						IntermediateCode.printIntermediateCode(e.getIntermediateCode(), e);
+						RESULT = e;
+						
+					:}| 
+                    expresion:e1 operadorAritmetico:oa expresion:e2 {: 
+
+						Expresion e = new Expresion(scopeManager.searchType(TypeSimple.INTEGER_NAME)); 
+
+						// CÓDIGO INTERMEDIO
+
+						IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+						TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+						TemporalIF t1 = e1.getTemporal();
+						TemporalIF t2 = e2.getTemporal();
+						TemporalIF t = tf.create();
+
+						icb.addQuadruples(e1.getIntermediateCode());
+						if(e1.isReference()) {
+							TemporalIF temp = tf.create();
+							icb.addQuadruple(IntermediateCode.MVP_INSTR, temp, t1, new Label("ExpREF1 en expresionAritmetica"));
+							t1 = temp;
+						}
+						icb.addQuadruples(e2.getIntermediateCode());
+						if(e2.isReference()) {
+							TemporalIF temp = tf.create();
+							icb.addQuadruple(IntermediateCode.MVP_INSTR, temp, t2, new Label("ExpREF2 en expresionAritmetica"));
+							t2 = temp;
+						}
+						String operacion = (oa == MINUS_OP)?IntermediateCode.SUB_INSTR:IntermediateCode.MULT_INSTR;
+						icb.addQuadruple(operacion, t, t1, t2);
+
+						e.setTemporal(t);
+						e.setIntermediateCode(icb.create());
+
+						IntermediateCode.printIntermediateCode(e.getIntermediateCode(), e);
+						RESULT = e;
+					:}|
+                    expresionAccesoRegistroIntermedia:eari 	{:  RESULT = eari; :} | 
+					exprFuncion:ef 	{:
+						
+						if(!ef.isFunction()) {
+							semanticErrorManager.semanticFatalError("Un procedimiento no es una expresion v\u00E1lida. El procedimiento " + ef.getToken().getLexema() + " debe ser una funci\u00F3n en este punto.", ef.getToken());
+						}
+						
+						RESULT = ef; 
+					:} | 
+					operando:op {: 
+						Expresion e = new Expresion(op.getType()); 
+						// CÓDIGO INTERMEDIO
+						e.setIntermediateCode(op.getIntermediateCode());
+						e.setTemporal(op.getTemporal());
+						System.out.println("[OPERANDO]: ");
+						IntermediateCode.printIntermediateCode(e.getIntermediateCode(), e);
+						e.setID(op.isID());
+						if(op.isReference()) {
+							e.setReference(true);
+						}
+
+						e.setGlobal(op.isGlobal());
+						RESULT = e; 
+					:} | 
+                    PARENTESISAP expresion:exp PARENTESISCIERRE {: RESULT = exp;:}; 
+                    
+operando ::= 	BOOLEANO:b {: 
+					Operando op = new Operando(scopeManager.searchType(TypeSimple.BOOLEAN_NAME)); 
+					BooleanValue value = new BooleanValue(b.getLexema().equalsIgnoreCase("true"));
+
+					// CÓDIGO INTERMEDIO
+					TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+					TemporalIF temporal = tf.create();
+					IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+					icb.addQuadruple(IntermediateCode.MV_INSTR, temporal, value);
+					op.setIntermediateCode(icb.create());
+					op.setTemporal(temporal);
+					IntermediateCode.printIntermediateCode(op.getIntermediateCode(), op);
+
+					RESULT = op;
+				:} | 
+				IDENTIFICADOR:id {: 
+					semanticErrorManager.semanticDebug(scopeManager.toString());
+					semanticErrorManager.semanticDebug(scopeManager.getCurrentScope().toString());
+					semanticErrorManager.semanticDebug(scopeManager.getCurrentScope().getSymbolTable().toString());
+
+					if(scopeManager.containsSymbol(id.getLexema().toLowerCase())) {
+						SymbolIF symbol = scopeManager.searchSymbol(id.getLexema().toLowerCase());
+						System.out.println("El s\u00EDmbolo '" + symbol + "' es de tipo " + symbol.getType().getName());
+						
+						if(symbol instanceof SymbolFunction || symbol instanceof SymbolProcedure) {
+							semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + id.getLexema() + "' es una funci\u00F3n o procedimiento, no olvides los parentesis y los parametros en su caso", id);
+						}
+						Operando op = new Operando(symbol.getType());
+
+						// CÓDIGO INTERMEDIO
+						TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+						IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+						TemporalIF temporal = tf.create();
+						
+						Integer saltos = scopeManager.getCurrentScope().getLevel() - symbol.getScope().getLevel();
+
+						if(symbol instanceof SymbolConstant) {
+							Value valor = ((SymbolConstant)symbol).getValue();
+							icb.addQuadruple(IntermediateCode.MV_INSTR, temporal, valor);
+						} else if (symbol instanceof SymbolVariable) {
+							TemporalIF temporal1 = tf.create();
+							Variable variable = new Variable(id.getLexema(), symbol.getScope());
+							icb.addQuadruple(IntermediateCode.MVA_INSTR, temporal, variable);						
+							op.setReference(true);
+
+						} else if (symbol instanceof SymbolParameter) {
+
+							Variable variable = new Variable(id.getLexema(), symbol.getScope());
+							if(((SymbolParameter)symbol).isReference()) {	
+								icb.addQuadruple(IntermediateCode.MV_INSTR, temporal, variable);
+								op.setReference(true);
+							} else {
+								TemporalIF temporal1 = tf.create();
+								icb.addQuadruple(IntermediateCode.MVA_INSTR, temporal, variable);
+								op.setReference(true);
+							}
+							
+						} else {
+							semanticErrorManager.semanticFatalError("El s\u00EDmbolo " +id.getLexema() + " no es una variable ni una constante", id);
+						}
+
+						op.setIntermediateCode(icb.create());
+						op.setTemporal(temporal);
+
+						IntermediateCode.printIntermediateCode(op.getIntermediateCode(), op);
+						op.setID();
+						op.setGlobal(symbol.getScope().getLevel() == 0);
+						RESULT = op;
+					} else {
+						semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + id.getLexema() + "' no est\u00E1 declarado...", id);
+					}
+				:} | 
+				ENTERO:ent {: 
+					Operando op = new Operando(scopeManager.searchType(TypeSimple.INTEGER_NAME)); 
+
+					int valorEntero = 0;
+					try {
+						valorEntero = Integer.parseInt(ent.getLexema());
+					} catch (NumberFormatException ex) {
+						semanticErrorManager.semanticFatalError("El valor entero '" + ent.getLexema() + "' no es v\u00E1lido", ent);
+					}
+
+					// CÓDIGO INTERMEDIO
+					IntegerValue value = new IntegerValue(valorEntero);
+					TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+					TemporalIF temporal = tf.create();
+					
+					IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+					icb.addQuadruple(IntermediateCode.MV_INSTR, temporal, value);
+
+					op.setIntermediateCode(icb.create());
+					op.setTemporal(temporal);
+					IntermediateCode.printIntermediateCode(op.getIntermediateCode(), op);
+					RESULT = op;
+				:};
+
+operadorRelacional ::= DISTINTO {: RESULT = DISTINTO_OP;:} | MAYOR {: RESULT = MAYOR_OP;:};                           
+operadorAritmetico ::= MINUS {: RESULT = MINUS_OP;:} | MULT {: RESULT = MULT_OP;:}; 
+operadorLogico ::= AND;                   
+                                              
+//expresion de acceso a campos de registros                         
+expresionAccesoRegistro ::= IDENTIFICADOR:id1 ACCESO IDENTIFICADOR:id2 {:
+								
+								syntaxErrorManager.syntaxDebug("expresionAccesoRegistro -> IDENTIFICADOR ACCESO IDENTIFICADOR");
+								syntaxErrorManager.syntaxDebug("id1: " + id1.getLexema());
+								syntaxErrorManager.syntaxDebug("id2: " + id2.getLexema());
+								ExpresionAccesoRegistro expAcceso = new ExpresionAccesoRegistro(id1, id2); // asegurarme que cuando los uso le hago toLowerCase() a los id.
+								RESULT = expAcceso;
+
+							:} | 
+							IDENTIFICADOR:id ACCESO expresionAccesoRegistro:ear {:
+								
+								syntaxErrorManager.syntaxDebug("expresionAccesoRegistro -> IDENTIFICADOR ACCESO EXPRESION");
+								syntaxErrorManager.syntaxDebug("id: " + id.getLexema());
+								syntaxErrorManager.syntaxDebug("ear: " + ear.toString());
+								ExpresionAccesoRegistro expAcceso = new ExpresionAccesoRegistro(id, ear); // asegurarme que cuando los uso le hago toLowerCase() a los id.
+								RESULT = expAcceso;
+
+							:}; 
+expresionAccesoRegistroIntermedia ::= 	expresionAccesoRegistro:ear {:
+
+											semanticErrorManager.semanticDebug("E.A.R."+ ": " +ear.toString());
+
+ 											String primerId = ear.getId();
+ 											if(!scopeManager.containsSymbol(primerId.toLowerCase())) {
+ 												semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + primerId + "' no est\u00E1 declarado", ear.getToken());
+ 											} 
+
+ 											SymbolIF symbol = scopeManager.searchSymbol(primerId.toLowerCase());
+ 											if (!(symbol instanceof SymbolVariable) && !(symbol instanceof SymbolParameter)) { 
+ 												semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + primerId + "' no es una variable, ni un parametro", ear.getToken());
+ 											} 
+
+ 											syntaxErrorManager.syntaxDebug("S\u00EDmbolo encontrado: " + scopeManager.searchSymbol(primerId.toLowerCase()));
+
+											ear.setTipoNodo(symbol.getType());
+											semanticErrorManager.semanticDebug("ear.setTipoNodo() ejecutado");
+
+											// Aqui puedo sacar el type record para ver los offset
+											Expresion e = new Expresion(ear.getType(scopeManager, semanticErrorManager)); // TODO: gestionar los errores desde aqui y no dentro de ExpresionAccesoRegistro
+
+											// CÓDIGO INTERMEDIO
+											
+									        TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+    									    IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+																			
+    									    TemporalIF temp = tf.create();
+    									    TemporalIF temp1 = tf.create();
+    									    								
+    									    System.out.println("Buscando s\u00EDmbolo para el id: " + primerId + " " + symbol);
+    									    Variable variable = new Variable(primerId, symbol.getScope());
+																				
+											ear.calculaOffset();
+											
+											if(symbol instanceof SymbolParameter && ((SymbolParameter)symbol).isReference()) {
+												icb.addQuadruple(IntermediateCode.MV_INSTR, temp1, variable);
+											} else {
+												icb.addQuadruple(IntermediateCode.MVA_INSTR, temp1, variable); // direccion de la variable
+											}								
+    									    icb.addQuadruple(IntermediateCode.SUB_INSTR, temp, temp1, new IntegerValue(ear.getOffset2()));
+    									    
+											e.setIntermediateCode(icb.create());
+											e.setTemporal(temp);
+
+											semanticErrorManager.semanticDebug("Comparando ear.getOffset y ear.getOffset2: " + ear.getOffset() + " =? " + ear.getOffset2());
+
+											IntermediateCode.printIntermediateCode(e.getIntermediateCode(), e);
+											e.setReference(true);
+											e.setID(true);
+											e.setGlobal(symbol.getScope().getLevel() == 0);
+ 											RESULT = e;
+ 										:};
+
+//invocación de funciones                    
+exprFuncion ::= IDENTIFICADOR:id PARENTESISAP listaParametrosInvocacion:lpi PARENTESISCIERRE {:	
+
+					if (!scopeManager.containsSymbol(id.getLexema().toLowerCase())) {
+						semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + id.getLexema() + "' no est\u00E1 declarado", id);
+					} else {
+
+						SymbolIF symbol = scopeManager.searchSymbol(id.getLexema().toLowerCase());
+						semanticErrorManager.semanticDebug("La expresion " + id + "est\u00E1 declarada y es de tipo " + symbol.getType());
+
+						if (!(symbol instanceof SymbolFunction) && !(symbol instanceof SymbolProcedure)) { //TODO: se podría dejar solo instanceof SymbolProcedure, SymbolFunction hereda de SymbolProcedure.
+							semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + id.getLexema() + "' no es una funci\u00F3n ni un procedimiento", id);
+						} else if(!((SymbolProcedure)symbol).isCompatible(lpi)) {
+							semanticErrorManager.semanticFatalError("Lista de parametros incompatible con la declaraci\u00F3n");
+						} else {
+							SymbolProcedure symbolProcedure = (SymbolProcedure) symbol;
+							Expresion e = new Expresion(symbol.getType());
+							e.setToken(id);
+
+							// CÓDIGO INTERMEDIO
+							IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());	
+							TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+							LabelFactory lf = new LabelFactory();
+
+							TemporalIF temporal = tf.create();
+							icb.addQuadruple(IntermediateCode.STARTSUB_INSTR, new IntegerValue(symbol.getScope().getLevel()));
+							int localOffset = CAMPOS_FIJOS_RA - 1;
+							for(int i = lpi.getLista().size() - 1; i >= 0; i--) {
+							
+								Expresion param = lpi.getLista().get(i);
+								TemporalIF temporalParam = param.getTemporal();
+								SymbolParameter symbolParameter = symbolProcedure.getParameters().get(i);
+
+
+								System.out.println("[PARAMETROS]: " + symbolParameter.getName());
+								System.out.println("------------: " + param);
+								System.out.println("------------: " + (symbolParameter.isReference()?" OUT ": " IN "));
+								System.out.println("------------: " + (param.isReference()? " Expresion reference ": " Expresion value "));
+
+								icb.addQuadruples(param.getIntermediateCode());
+
+								// ===================================================================================
+
+								symbolParameter.setAddress(localOffset);
+								if(symbolParameter.isReference()) {
+									// pasado por referencia
+									
+									if(param.isReference()) {
+										// la expresion propaga una direccion
+										icb.addQuadruple(IntermediateCode.PRM_INSTR, temporalParam, symbolParameter.getAddress());
+										localOffset++; 
+									} else {
+										// la expresion no puede propagar una direccion
+										semanticErrorManager.semanticFatalError("El parametro " + symbolParameter.getName() + " debe ser una referencia");
+									}
+								} else {
+									// está pasado por valor
+									if(param.getType() instanceof TypeRecord) {
+										// pasado por valor y de tipo registro
+
+										int size = symbolParameter.getType().getSize();
+										localOffset += size;
+										int j = 0;
+										while(size-- > 0) {
+											TemporalIF tValor = tf.create();
+											icb.addQuadruple(IntermediateCode.MVP_INSTR, tValor, temporalParam, new Label("ExpREF en invocacion de funcion 2"));
+											icb.addQuadruple(IntermediateCode.PRM_INSTR, tValor, symbolParameter.getAddress() + j++);
+											// icb.addQuadruple((param.isGlobal()?IntermediateCode.ADD_INSTR:IntermediateCode.SUB_INSTR), temporalParam, temporalParam, new IntegerValue(1));
+											icb.addQuadruple(IntermediateCode.COMMENT_INSTR, new Label("ExpFuncion con parametro de tipo record, iterando por sus campos"), null, null);
+											
+											icb.addQuadruple(IntermediateCode.SUB_INSTR, temporalParam, temporalParam, new IntegerValue(1));
+										}
+
+									} else if(param.isReference()) {
+										// pasado por valor, no es registro y la expresion propaga una direccion
+
+										TemporalIF temp = tf.create();
+										icb.addQuadruple(IntermediateCode.MVP_INSTR, temp, temporalParam, new Label("ExpREF en invocacion de funcion 1"));
+										temporalParam = temp;
+
+										icb.addQuadruple(IntermediateCode.PRM_INSTR, temporalParam, symbolParameter.getAddress());
+										localOffset++;
+
+									} else {
+										// pasado por valor, no es un registro y la expresion propaga un valor
+										icb.addQuadruple(IntermediateCode.PRM_INSTR, temporalParam, symbolParameter.getAddress());
+										localOffset++;
+									}
+
+								}
+
+							}
+
+							LabelIF etiquetaSubprograma = lf.create(id.getLexema().toLowerCase());
+							icb.addQuadruple(IntermediateCode.CALL_INSTR, etiquetaSubprograma);
+
+							if(symbol instanceof SymbolFunction) {
+								icb.addQuadruple(IntermediateCode.VALORRET_INSTR, temporal);
+								e.setIsFunction(true);
+							} else {
+								e.setIsFunction(false);
+							}
+
+							e.setIntermediateCode(icb.create());
+							e.setTemporal(temporal);
+
+							IntermediateCode.printIntermediateCode(e.getIntermediateCode(), e);
+
+							RESULT = e;
+						}
+					}
+				:} | 
+				IDENTIFICADOR:id PARENTESISAP PARENTESISCIERRE {:
+
+					if (!scopeManager.containsSymbol(id.getLexema().toLowerCase())) {
+						semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + id.getLexema() + "' no est\u00E1 declarado", id);
+					} else {
+
+						SymbolIF symbol = scopeManager.searchSymbol(id.getLexema().toLowerCase());
+
+						if (!(symbol instanceof SymbolFunction) && !(symbol instanceof SymbolProcedure)) { 
+							semanticErrorManager.semanticFatalError("El s\u00EDmbolo '" + id.getLexema() + "' no es una funci\u00F3n ni un procedimiento", id);
+						} else if(((SymbolProcedure)symbol).getParameters() != null) {
+							semanticErrorManager.semanticFatalError("La funcion " + id.getLexema() + " debe tener parametros.");
+						} else {
+							Expresion e = new Expresion(symbol.getType());
+							e.setToken(id);
+
+							// CÓDIGO INTERMEDIO
+							IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());	
+							TemporalFactory tf = new TemporalFactory(scopeManager.getCurrentScope());
+							LabelFactory lf = new LabelFactory();
+
+							TemporalIF temporal = tf.create();
+							icb.addQuadruple(IntermediateCode.STARTSUB_INSTR, new IntegerValue(symbol.getScope().getLevel()));
+
+							LabelIF etiquetaSubprograma = lf.create(id.getLexema().toLowerCase());
+							icb.addQuadruple(IntermediateCode.CALL_INSTR, etiquetaSubprograma);
+
+							if(symbol instanceof SymbolFunction) {
+								icb.addQuadruple(IntermediateCode.VALORRET_INSTR, temporal);
+								e.setIsFunction(true);
+							} else {
+								e.setIsFunction(false);
+							}
+
+							e.setIntermediateCode(icb.create());
+							e.setTemporal(temporal);
+
+							IntermediateCode.printIntermediateCode(e.getIntermediateCode(), e);
+
+							RESULT = e;
+						}
+
+					}
+
+				:};         
+
+listaParametrosInvocacion ::= 	expresion:ex {:
+
+									ListaParametrosInvocacion lpi = new ListaParametrosInvocacion();
+									lpi.add(ex);
+									// CÓDIGO INTERMEDIO
+									IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+									TemporalIF temporalExpresion = ex.getTemporal();
+
+									icb.addQuadruples(ex.getIntermediateCode());
+									icb.addQuadruple(IntermediateCode.PRM_INSTR, temporalExpresion);
+									lpi.setIntermediateCode(icb.create());
+									IntermediateCode.printIntermediateCode(lpi.getIntermediateCode(), lpi);
+
+									RESULT = lpi;
+
+								:} | 
+								expresion:ex DELIMLISTA listaParametrosInvocacion:lpi {:
+									lpi.add(ex);
+
+									// CÓDIGO INTERMEDIO
+									IntermediateCodeBuilder icb = new IntermediateCodeBuilder(scopeManager.getCurrentScope());
+									TemporalIF temporalExpresion = ex.getTemporal();
+
+									icb.addQuadruples(ex.getIntermediateCode());
+									icb.addQuadruple(IntermediateCode.PRM_INSTR, temporalExpresion);
+									icb.addQuadruples(lpi.getIntermediateCode());
+
+									lpi.setIntermediateCode(icb.create());
+
+									IntermediateCode.printIntermediateCode(lpi.getIntermediateCode(), lpi);
+									RESULT = lpi;
+								:}; 
